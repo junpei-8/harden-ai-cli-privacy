@@ -12,12 +12,12 @@ does not promise that a client becomes network-free.
 ## Install
 
 The installer has its own anonymous telemetry, so the command opts out. This
-safe default pins the reviewed installer version and skill release and leaves
-confirmation enabled:
+safe default pins the reviewed installer version and immutable reviewed skill
+commit, and leaves confirmation enabled:
 
 ```bash
 DISABLE_TELEMETRY=1 npx skills@1.5.20 add \
-  https://github.com/junpei-8/harden-ai-cli-privacy/tree/v0.1.0 \
+  https://github.com/junpei-8/harden-ai-cli-privacy/tree/5667723de162fddcf1aef369fbed9b9982d52cad \
   --skill harden-ai-cli-privacy \
   --global
 ```
@@ -26,7 +26,7 @@ Install for selected hosts:
 
 ```bash
 DISABLE_TELEMETRY=1 npx skills@1.5.20 add \
-  https://github.com/junpei-8/harden-ai-cli-privacy/tree/v0.1.0 \
+  https://github.com/junpei-8/harden-ai-cli-privacy/tree/5667723de162fddcf1aef369fbed9b9982d52cad \
   --skill harden-ai-cli-privacy \
   --global \
   --agent codex \
@@ -38,9 +38,10 @@ DISABLE_TELEMETRY=1 npx skills@1.5.20 add \
   --agent grok
 ```
 
-Review the release before confirming installation. A tag can be moved by its
-owner; the release notes also provide the immutable reviewed commit. After
-installation, restart or reload the agent so it discovers the skill.
+Review the commit before confirming installation. The `v0.1.0` release points
+to the same skill bytes, while the install URL remains immutable even if a tag
+moves. After installation, restart or reload the agent so it discovers the
+skill.
 
 ## Use
 
