@@ -1,0 +1,4 @@
+interface:
+  display_name: "Harden AI CLI Privacy"
+  short_description: "Audit and disable optional AI CLI telemetry safely"
+  default_prompt: "Use $harden-ai-cli-privacy to perform a read-only audit of my installed AI CLIs and propose a redacted hardening plan. Do not change files yet."
