@@ -1,6 +1,6 @@
 # Known AI CLI privacy controls
 
-Last reviewed: 2026-07-28.
+Last reviewed: 2026-07-29.
 
 This is a baseline, not evergreen authority. Reverify against the installed
 version before applying. Keep categories separate; a blank cell is not evidence
@@ -103,28 +103,39 @@ Source: [official OpenCode config schema](https://opencode.ai/config.json).
 
 ## Oh My OpenCode / Oh My OpenAgent
 
-Common user configs:
+Stable Oh My OpenAgent v4.6.0 has active user and project configuration files
+named `oh-my-openagent.json[c]` and `oh-my-opencode.json[c]`. This skill does
+**not** assert a native telemetry selector in those JSON/JSONC files for that
+stable release. Do not write `telemetry: false`, and do not claim
+`~/.omo/omo.jsonc` is a telemetry configuration route.
 
-- `${XDG_CONFIG_HOME:-~/.config}/opencode/oh-my-openagent.json[c]`
-- `${XDG_CONFIG_HOME:-~/.config}/opencode/oh-my-opencode.json[c]`
-
-```json
-{
-  "telemetry": false
-}
-```
-
-Scoped environment fallbacks:
+The main PostHog opt-out is process environment:
 
 ```text
 OMO_SEND_ANONYMOUS_TELEMETRY=0
 OMO_DISABLE_POSTHOG=1
 ```
 
-Prefer the native config key. Add environment fallbacks only to the OMO/OpenCode
-launch context; do not export generic OTel variables globally.
+Use either value as a prefix for one OMO/OpenCode invocation. They do not protect
+the next ordinary launch. To protect ordinary future launches, inject the chosen
+variable through a separately approved shell, launcher, terminal/IDE, CI, or
+other launch context; do not add it automatically. Codex Light also accepts the
+`OMO_CODEX_SEND_ANONYMOUS_TELEMETRY=0` and
+`OMO_CODEX_DISABLE_POSTHOG=1` aliases.
 
-Source: [Oh My OpenAgent configuration](https://github.com/code-yeongyu/oh-my-openagent/blob/dev/docs/reference/configuration.md).
+The mutable development configuration documentation is useful only as version
+drift evidence. It is not proof of a stable v4.6.0 selector. Reverify a later
+stable release before offering a native config route.
+
+Immutable stable-v4.6.0 sources:
+
+- [main-plugin PostHog environment checks](https://github.com/code-yeongyu/oh-my-openagent/blob/733ba715ff150435bd1da8e0189edb3e5b427727/src/shared/posthog.ts);
+- [active stable config-file loading](https://github.com/code-yeongyu/oh-my-openagent/blob/733ba715ff150435bd1da8e0189edb3e5b427727/src/plugin-config.ts);
+- [Codex Light environment aliases](https://github.com/code-yeongyu/oh-my-openagent/blob/733ba715ff150435bd1da8e0189edb3e5b427727/packages/omo-codex/src/telemetry/env-flags.ts).
+
+The mutable
+[development configuration documentation](https://github.com/code-yeongyu/oh-my-openagent/blob/dev/docs/reference/configuration.md)
+is version-drift evidence only.
 
 ## GitHub Copilot CLI
 
@@ -208,7 +219,11 @@ GH_TELEMETRY=false
 DO_NOT_TRACK=true
 ```
 
-or `gh config set telemetry disabled`.
+or `gh config set telemetry disabled`. The native `gh config` setting protects
+future `gh` launches without a shell-profile edit; running the `gh config` mutator
+still needs explicit approval. When `GH_TELEMETRY` is present, GitHub CLI uses it
+instead of `DO_NOT_TRACK`; do not report a conflicting `DO_NOT_TRACK=true` as
+effective.
 
 Source: [GitHub CLI telemetry](https://docs.github.com/en/enterprise-cloud/latest/github-cli/github-cli/github-cli-telemetry).
 
@@ -227,3 +242,6 @@ Sources: [skills CLI documentation](https://skills.sh/docs/cli) and the
 [official skills CLI repository](https://github.com/vercel-labs/skills#environment-variables).
 
 These installer controls do not disable telemetry in installed agents.
+They are one-shot only: the next plain installer command needs the prefix again.
+Automatic protection for ordinary future installs needs a separately approved
+launch-context change; no native installer config route is asserted here.

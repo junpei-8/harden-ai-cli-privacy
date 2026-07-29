@@ -180,6 +180,81 @@ MAX_CONFIG_BYTES = 2 * 1024 * 1024
 MISSING = object()
 INVALID = object()
 
+SUPPORTED_TOOLS = (
+    "codex",
+    "claude-code",
+    "opencode",
+    "oh-my-openagent",
+    "gemini-cli",
+    "copilot-cli",
+    "grok-build",
+    "cursor",
+    "github-cli",
+    "skills-cli",
+)
+
+# This is fixed guidance, not a claim about a particular source-layer finding.
+# Keep it separate so callers can distinguish a currently observed one-shot
+# environment value from the route that protects an ordinary future launch.
+SCOPE_GUIDANCE: dict[str, dict[str, str]] = {
+    "codex": {
+        "no_shell_route": "native-user-config",
+        "future_normal_launches": "can-be-covered-by-native-user-config",
+        "persistent_launch_context": "not-required",
+    },
+    "claude-code": {
+        "no_shell_route": "tool-configured-environment",
+        "future_normal_launches": "can-be-covered-by-tool-configured-environment",
+        "persistent_launch_context": "not-required",
+    },
+    "opencode": {
+        "no_shell_route": "native-user-config",
+        "future_normal_launches": "can-be-covered-by-native-user-config",
+        "persistent_launch_context": "not-required",
+    },
+    "oh-my-openagent": {
+        "no_shell_route": "none",
+        "future_normal_launches": "not-covered-by-process-flags",
+        "persistent_launch_context": "required-for-main-and-codex-light",
+    },
+    "gemini-cli": {
+        "no_shell_route": "native-user-config",
+        "future_normal_launches": "can-be-covered-by-native-user-config",
+        "persistent_launch_context": "not-required",
+    },
+    "copilot-cli": {
+        "no_shell_route": "documented-default-off",
+        "future_normal_launches": "default-off-if-no-activation-trigger-exists",
+        "persistent_launch_context": "source-dependent",
+    },
+    "grok-build": {
+        "no_shell_route": "native-user-config",
+        "future_normal_launches": "can-be-covered-by-native-user-config",
+        "persistent_launch_context": "not-required",
+    },
+    "cursor": {
+        "no_shell_route": "account-or-gui-setting",
+        "future_normal_launches": "can-be-covered-by-account-or-gui-setting",
+        "persistent_launch_context": "not-required",
+    },
+    "github-cli": {
+        "no_shell_route": "native-cli-config",
+        "future_normal_launches": "can-be-covered-by-native-cli-config",
+        "persistent_launch_context": "not-required",
+    },
+    "skills-cli": {
+        "no_shell_route": "none",
+        "future_normal_launches": "not-covered-by-one-shot",
+        "persistent_launch_context": "required",
+    },
+}
+
+
+def scope_guidance() -> dict[str, dict[str, str]]:
+    """Return a report-owned copy of the fixed per-tool scope guidance."""
+
+    return {tool: dict(SCOPE_GUIDANCE[tool]) for tool in SUPPORTED_TOOLS}
+
 
 def display_path(path: Path, home: Path) -> str:
     if path == home:
@@ -440,6 +515,31 @@ def config_rows(
     return findings
 
 
+def config_presence_rows(
+    tool: str,
+    path: Path,
+    home: Path,
+    source_label: str | None = None,
+) -> list[dict[str, str]]:
+    """Report a readable config without interpreting unsupported selectors."""
+
+    _, error = read_config(path, home)
+    if error == "missing":
+        return []
+    shown = source_label or display_path(path, home)
+    if error:
+        return [row(tool, "config presence", "unknown", shown, error)]
+    return [
+        row(
+            tool,
+            "config presence",
+            "manual",
+            shown,
+            "config present; no stable native telemetry selector is asserted",
+        )
+    ]
+
+
 def safe_override(
     name: str, default: Path, home: Path
 ) -> tuple[Path, dict[str, str] | None, bool]:
@@ -523,9 +623,10 @@ def audit(home: Path) -> dict[str, Any]:
         validate_root(home)
     except SafeFSError as exc:
         return {
-            "schema_version": 3,
+            "schema_version": 4,
             "home": "~",
             "inventory": [],
+            "scope_guidance": scope_guidance(),
             "inventory_status": {
                 "state": "failed",
                 "tools": [],
@@ -543,6 +644,10 @@ def audit(home: Path) -> dict[str, Any]:
             ],
             "limitations": [
                 "Audit stopped before reading configuration.",
+                (
+                    "Scope guidance describes available persistence routes, "
+                    "not current or effective protection."
+                ),
                 "Configured state is not proof that all network telemetry is absent.",
             ],
         }
@@ -763,12 +868,10 @@ def audit(home: Path) -> dict[str, Any]:
     ):
         add_config_findings(
             "oh-my-openagent",
-            config_rows(
+            config_presence_rows(
                 "oh-my-openagent",
                 opencode_dir / name,
                 home,
-                parse_jsonish,
-                [("PostHog analytics", ("telemetry",), False, ())],
                 (
                     f"XDG_CONFIG_HOME/opencode/{name} (path redacted)"
                     if xdg_override
@@ -779,27 +882,53 @@ def audit(home: Path) -> dict[str, Any]:
     findings.append(
         row(
             "oh-my-openagent",
-            "PostHog env fallback",
+            "PostHog env opt-out",
             env_state(
                 "OMO_SEND_ANONYMOUS_TELEMETRY",
                 disabled_literal="0",
                 enabled_literal="1",
             ),
             "process environment:OMO_SEND_ANONYMOUS_TELEMETRY",
-            "current process only",
+            "main plugin; invocation-only current process evidence",
         )
     )
     findings.append(
         row(
             "oh-my-openagent",
-            "legacy PostHog env fallback",
+            "legacy PostHog env opt-out",
             env_state(
                 "OMO_DISABLE_POSTHOG",
                 disabled_literal="1",
                 enabled_literal="0",
             ),
             "process environment:OMO_DISABLE_POSTHOG",
-            "current process only",
+            "main plugin; invocation-only current process evidence",
+        )
+    )
+    findings.append(
+        row(
+            "oh-my-openagent",
+            "Codex Light PostHog env opt-out",
+            env_state(
+                "OMO_CODEX_SEND_ANONYMOUS_TELEMETRY",
+                disabled_literal="0",
+                enabled_literal="1",
+            ),
+            "process environment:OMO_CODEX_SEND_ANONYMOUS_TELEMETRY",
+            "Codex Light; invocation-only current process evidence",
+        )
+    )
+    findings.append(
+        row(
+            "oh-my-openagent",
+            "Codex Light legacy PostHog env opt-out",
+            env_state(
+                "OMO_CODEX_DISABLE_POSTHOG",
+                disabled_literal="1",
+                enabled_literal="0",
+            ),
+            "process environment:OMO_CODEX_DISABLE_POSTHOG",
+            "Codex Light; invocation-only current process evidence",
         )
     )
 
@@ -965,11 +1094,17 @@ def audit(home: Path) -> dict[str, Any]:
         true_literals=("true",),
         false_literals=("false", "0", "disabled", ""),
     )
-    if gh_dnt_value is True or gh_value is False:
+    # GitHub CLI gives GH_TELEMETRY precedence whenever it is present;
+    # DO_NOT_TRACK is consulted only when GH_TELEMETRY is absent.
+    if gh_value is False:
         gh_state = "disabled"
     elif gh_value is True:
         gh_state = "enabled"
-    elif gh_dnt_value is INVALID or gh_value is INVALID:
+    elif gh_value is INVALID:
+        gh_state = "unknown"
+    elif gh_dnt_value is True:
+        gh_state = "disabled"
+    elif gh_dnt_value is INVALID:
         gh_state = "unknown"
     else:
         gh_state = "unset"
@@ -1026,18 +1161,7 @@ def audit(home: Path) -> dict[str, Any]:
             )
 
     inventory: list[dict[str, Any]] = []
-    for tool in (
-        "codex",
-        "claude-code",
-        "opencode",
-        "oh-my-openagent",
-        "gemini-cli",
-        "copilot-cli",
-        "grok-build",
-        "cursor",
-        "github-cli",
-        "skills-cli",
-    ):
+    for tool in SUPPORTED_TOOLS:
         config_evidence = tool in config_candidates
         path_candidate = path_candidates.get(tool, False)
         if tool in inventory_incomplete_tools:
@@ -1063,14 +1187,13 @@ def audit(home: Path) -> dict[str, Any]:
         )
 
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "home": "~",
         "toml_parser": "available" if toml_parser is not None else "unavailable",
         "inventory": inventory,
+        "scope_guidance": scope_guidance(),
         "inventory_status": {
-            "state": (
-                "incomplete" if inventory_incomplete_tools else "complete"
-            ),
+            "state": ("incomplete" if inventory_incomplete_tools else "complete"),
             "tools": sorted(inventory_incomplete_tools),
             "reason_codes": sorted(inventory_reason_codes),
         },
@@ -1082,6 +1205,10 @@ def audit(home: Path) -> dict[str, Any]:
             (
                 "State is the observed source-layer value; effective state "
                 "stays unknown unless precedence was established."
+            ),
+            (
+                "Scope guidance describes available persistence routes, "
+                "not current or effective protection."
             ),
             "Required model/API/auth traffic and server-side data policy are out of scope.",
         ],
@@ -1105,14 +1232,24 @@ def render_text(report: dict[str, Any]) -> str:
         if item["candidate_state"] != "not-detected"
     ]
     inventory_status = report.get("inventory_status", {"state": "unknown"})
+    guidance_by_tool = report.get("scope_guidance", {})
     lines = [
         f"Inventory status: {inventory_status['state']}",
         "Detected/configured candidates (no binaries executed):",
     ]
     if detected:
-        lines.extend(
-            f"- {item['tool']}: {item['candidate_state']}" for item in detected
-        )
+        for item in detected:
+            tool = item["tool"]
+            lines.append(f"- {tool}: {item['candidate_state']}")
+            guidance = guidance_by_tool.get(tool)
+            if guidance:
+                lines.append(
+                    "  scope routes: "
+                    f"no-shell={guidance['no_shell_route']}; "
+                    f"future={guidance['future_normal_launches']}; "
+                    "launch-context="
+                    f"{guidance['persistent_launch_context']}"
+                )
     else:
         lines.append("- none")
     header = (

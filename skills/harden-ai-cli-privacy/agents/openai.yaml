@@ -1,4 +1,4 @@
 interface:
   display_name: "Harden AI CLI Privacy"
-  short_description: "Inventory AI CLIs and guide safe privacy hardening"
-  default_prompt: "Use $harden-ai-cli-privacy to inventory my detected AI CLIs, then ask which tools and privacy controls I want to change before editing anything."
+  short_description: "Separate AI CLI privacy settings by scope"
+  default_prompt: "Use $harden-ai-cli-privacy to inventory my AI CLIs, then separate no-shell persistent settings from one-shot and shell/launcher-dependent options before asking what to change."
