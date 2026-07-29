@@ -103,6 +103,69 @@ log_user_prompt = false
                     "unknown",
                 )
 
+    def test_inventory_summarizes_candidates_without_exposing_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            (home / ".codex").mkdir()
+            (home / ".codex" / "config.toml").write_text(
+                "[analytics]\nenabled = false\n",
+                encoding="utf-8",
+            )
+            opencode = home / ".config" / "opencode"
+            opencode.mkdir(parents=True)
+            (opencode / "oh-my-opencode.json").write_text(
+                '{"telemetry": false}\n',
+                encoding="utf-8",
+            )
+
+            def fake_which(name):
+                if name in {"codex", "gemini", "skills"}:
+                    return f"/private/candidate/{name}"
+                return None
+
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(audit_module.shutil, "which", side_effect=fake_which),
+            ):
+                report = audit_module.audit(home)
+
+            inventory = {
+                item["tool"]: item["candidate_state"]
+                for item in report["inventory"]
+            }
+            self.assertEqual(report["schema_version"], 3)
+            self.assertEqual(
+                inventory["codex"],
+                "configured-and-path-candidate",
+            )
+            self.assertEqual(inventory["oh-my-openagent"], "configured")
+            self.assertEqual(
+                inventory["gemini-cli"],
+                "unverified-path-candidate",
+            )
+            self.assertEqual(inventory["claude-code"], "not-detected")
+            self.assertEqual(
+                inventory["skills-cli"],
+                "unverified-path-candidate",
+            )
+            skills_entry = next(
+                item
+                for item in report["inventory"]
+                if item["tool"] == "skills-cli"
+            )
+            self.assertEqual(skills_entry["kind"], "installer-helper")
+            self.assertEqual(report["inventory_status"]["state"], "complete")
+            self.assertNotIn("/private/candidate", json.dumps(report))
+            self.assertNotIn(str(home), json.dumps(report))
+            rendered = audit_module.render_text(report)
+            self.assertIn("Inventory status: complete", rendered)
+            self.assertIn(
+                "- codex: configured-and-path-candidate",
+                rendered,
+            )
+            self.assertNotIn("/private/candidate", rendered)
+            self.assertNotIn(str(home), rendered)
+
     def test_jsonc_comments_urls_and_trailing_commas(self):
         parsed = audit_module.parse_jsonish(
             """
@@ -275,6 +338,12 @@ log_user_prompt = false
                 states[("skills-cli", "install telemetry")],
                 "unknown",
             )
+            inventory = {
+                item["tool"]: item["candidate_state"]
+                for item in report["inventory"]
+            }
+            self.assertEqual(inventory["copilot-cli"], "not-detected")
+            self.assertEqual(inventory["oh-my-openagent"], "not-detected")
 
     def test_skills_zero_environment_values_are_unknown(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -365,6 +434,81 @@ otel_logs_exporter = "none"
             self.assertEqual(len(report["findings"]), 1)
             self.assertEqual(report["findings"][0]["state"], "unknown")
             self.assertIn("safely", report["findings"][0]["note"])
+            self.assertEqual(report["inventory_status"]["state"], "failed")
+            self.assertEqual(
+                report["inventory_status"]["reason_codes"],
+                ["home-boundary-invalid"],
+            )
+
+    def test_incomplete_inventory_does_not_report_codex_absent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(
+                    audit_module,
+                    "path_candidate_present",
+                    return_value=False,
+                ),
+                patch.object(
+                    audit_module,
+                    "secure_list_entries",
+                    side_effect=audit_module.SafeFSError("unsafe"),
+                ),
+            ):
+                report = audit_module.audit(home)
+
+            self.assertEqual(report["inventory_status"]["state"], "incomplete")
+            self.assertIn("codex", report["inventory_status"]["tools"])
+            self.assertIn(
+                "codex-config-enumeration-incomplete",
+                report["inventory_status"]["reason_codes"],
+            )
+            inventory = {
+                item["tool"]: item["candidate_state"]
+                for item in report["inventory"]
+            }
+            self.assertEqual(inventory["codex"], "unknown")
+            self.assertEqual(inventory["skills-cli"], "invocation-only")
+            rendered = audit_module.render_text(report)
+            self.assertIn("Inventory status: incomplete", rendered)
+            self.assertIn("- codex: unknown", rendered)
+
+    def test_codex_profile_limit_marks_inventory_incomplete(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            codex_home = home / ".codex"
+            codex_home.mkdir()
+            for index in range(33):
+                (codex_home / f"profile-{index}.config.toml").write_text(
+                    "[analytics]\nenabled = false\n",
+                    encoding="utf-8",
+                )
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(
+                    audit_module,
+                    "path_candidate_present",
+                    return_value=False,
+                ),
+            ):
+                report = audit_module.audit(home)
+
+            self.assertEqual(report["inventory_status"]["state"], "incomplete")
+            self.assertEqual(
+                report["inventory_status"]["tools"],
+                ["codex"],
+            )
+            self.assertIn(
+                "codex-config-enumeration-limit",
+                report["inventory_status"]["reason_codes"],
+            )
+            codex_inventory = next(
+                item
+                for item in report["inventory"]
+                if item["tool"] == "codex"
+            )
+            self.assertEqual(codex_inventory["candidate_state"], "unknown")
 
     def test_group_writable_config_is_unknown(self):
         with tempfile.TemporaryDirectory() as temporary:

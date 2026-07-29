@@ -506,13 +506,31 @@ def path_candidate_present(*names: str) -> bool:
 
 def audit(home: Path) -> dict[str, Any]:
     findings: list[dict[str, str]] = []
+    config_candidates: set[str] = set()
+    inventory_incomplete_tools: set[str] = set()
+    inventory_reason_codes: set[str] = set()
+
+    def add_config_findings(
+        tool: str,
+        config_findings: list[dict[str, str]],
+    ) -> None:
+        if config_findings:
+            config_candidates.add(tool)
+        findings.extend(config_findings)
+
     home = normalized_absolute(home)
     try:
         validate_root(home)
     except SafeFSError as exc:
         return {
-            "schema_version": 2,
+            "schema_version": 3,
             "home": "~",
+            "inventory": [],
+            "inventory_status": {
+                "state": "failed",
+                "tools": [],
+                "reason_codes": ["home-boundary-invalid"],
+            },
             "unverified_path_candidates": {},
             "findings": [
                 row(
@@ -537,6 +555,7 @@ def audit(home: Path) -> dict[str, Any]:
         "grok-build": path_candidate_present("grok"),
         "cursor": path_candidate_present("cursor-agent"),
         "github-cli": path_candidate_present("gh"),
+        "skills-cli": path_candidate_present("skills"),
     }
 
     codex_home, warning, codex_override = safe_override(
@@ -546,6 +565,8 @@ def audit(home: Path) -> dict[str, Any]:
     )
     if warning:
         findings.append(warning)
+        inventory_incomplete_tools.add("codex")
+        inventory_reason_codes.add("codex-config-root-ignored")
     codex_configs: list[tuple[Path, str | None]] = [
         (
             codex_home / "config.toml",
@@ -600,6 +621,8 @@ def audit(home: Path) -> dict[str, Any]:
         except SafeFSError:
             discovery_failed = True
     if discovery_failed:
+        inventory_incomplete_tools.add("codex")
+        inventory_reason_codes.add("codex-config-enumeration-incomplete")
         findings.append(
             row(
                 "codex",
@@ -611,6 +634,8 @@ def audit(home: Path) -> dict[str, Any]:
         )
     unique_additional = sorted(set(additional_codex_configs))
     if len(unique_additional) > 32:
+        inventory_incomplete_tools.add("codex")
+        inventory_reason_codes.add("codex-config-enumeration-limit")
         findings.append(
             row(
                 "codex",
@@ -628,7 +653,8 @@ def audit(home: Path) -> dict[str, Any]:
             )
         )
     for path, source_label in codex_configs:
-        findings.extend(
+        add_config_findings(
+            "codex",
             config_rows(
                 "codex",
                 path,
@@ -663,10 +689,11 @@ def audit(home: Path) -> dict[str, Any]:
                     ),
                 ],
                 source_label,
-            )
+            ),
         )
 
-    findings.extend(
+    add_config_findings(
+        "claude-code",
         config_rows(
             "claude-code",
             home / ".claude" / "settings.json",
@@ -692,7 +719,7 @@ def audit(home: Path) -> dict[str, Any]:
                     ("1",),
                 ),
             ],
-        )
+        ),
     )
 
     xdg_home, warning, xdg_override = safe_override(
@@ -702,9 +729,12 @@ def audit(home: Path) -> dict[str, Any]:
     )
     if warning:
         findings.append(warning)
+        inventory_incomplete_tools.update(("opencode", "oh-my-openagent"))
+        inventory_reason_codes.add("opencode-config-root-ignored")
     opencode_dir = xdg_home / "opencode"
     for name in ("opencode.json", "opencode.jsonc"):
-        findings.extend(
+        add_config_findings(
+            "opencode",
             config_rows(
                 "opencode",
                 opencode_dir / name,
@@ -723,7 +753,7 @@ def audit(home: Path) -> dict[str, Any]:
                     if xdg_override
                     else None
                 ),
-            )
+            ),
         )
     for name in (
         "oh-my-openagent.json",
@@ -731,7 +761,8 @@ def audit(home: Path) -> dict[str, Any]:
         "oh-my-opencode.json",
         "oh-my-opencode.jsonc",
     ):
-        findings.extend(
+        add_config_findings(
+            "oh-my-openagent",
             config_rows(
                 "oh-my-openagent",
                 opencode_dir / name,
@@ -743,7 +774,7 @@ def audit(home: Path) -> dict[str, Any]:
                     if xdg_override
                     else None
                 ),
-            )
+            ),
         )
     findings.append(
         row(
@@ -772,7 +803,8 @@ def audit(home: Path) -> dict[str, Any]:
         )
     )
 
-    findings.extend(
+    add_config_findings(
+        "gemini-cli",
         config_rows(
             "gemini-cli",
             home / ".gemini" / "settings.json",
@@ -799,7 +831,7 @@ def audit(home: Path) -> dict[str, Any]:
                     (),
                 ),
             ],
-        )
+        ),
     )
 
     otel_sdk_disabled = exact_env_boolean(
@@ -867,7 +899,10 @@ def audit(home: Path) -> dict[str, Any]:
     )
     if warning:
         findings.append(warning)
-    findings.extend(
+        inventory_incomplete_tools.add("grok-build")
+        inventory_reason_codes.add("grok-config-root-ignored")
+    add_config_findings(
+        "grok-build",
         config_rows(
             "grok-build",
             grok_home / "config.toml",
@@ -906,7 +941,7 @@ def audit(home: Path) -> dict[str, Any]:
                 ),
             ],
             ("GROK_HOME/config.toml (path redacted)" if grok_override else None),
-        )
+        ),
     )
 
     findings.append(
@@ -990,10 +1025,55 @@ def audit(home: Path) -> dict[str, Any]:
                 )
             )
 
+    inventory: list[dict[str, Any]] = []
+    for tool in (
+        "codex",
+        "claude-code",
+        "opencode",
+        "oh-my-openagent",
+        "gemini-cli",
+        "copilot-cli",
+        "grok-build",
+        "cursor",
+        "github-cli",
+        "skills-cli",
+    ):
+        config_evidence = tool in config_candidates
+        path_candidate = path_candidates.get(tool, False)
+        if tool in inventory_incomplete_tools:
+            candidate_state = "unknown"
+        elif config_evidence and path_candidate:
+            candidate_state = "configured-and-path-candidate"
+        elif config_evidence:
+            candidate_state = "configured"
+        elif path_candidate:
+            candidate_state = "unverified-path-candidate"
+        elif tool == "skills-cli":
+            candidate_state = "invocation-only"
+        else:
+            candidate_state = "not-detected"
+        inventory.append(
+            {
+                "tool": tool,
+                "kind": "installer-helper" if tool == "skills-cli" else "cli",
+                "candidate_state": candidate_state,
+                "config_evidence": config_evidence,
+                "path_candidate": path_candidate,
+            }
+        )
+
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "home": "~",
         "toml_parser": "available" if toml_parser is not None else "unavailable",
+        "inventory": inventory,
+        "inventory_status": {
+            "state": (
+                "incomplete" if inventory_incomplete_tools else "complete"
+            ),
+            "tools": sorted(inventory_incomplete_tools),
+            "reason_codes": sorted(inventory_reason_codes),
+        },
         "unverified_path_candidates": path_candidates,
         "findings": findings,
         "limitations": [
@@ -1019,15 +1099,29 @@ def render_text(report: dict[str, Any]) -> str:
         )
         for key in ("tool", "category", "state", "effective_state")
     }
-    lines = [
-        (
-            f"{'tool':<{widths['tool']}}  "
-            f"{'category':<{widths['category']}}  "
-            f"{'source state':<{widths['state']}}  "
-            f"{'effective':<{widths['effective_state']}}  source"
-        )
+    detected = [
+        item
+        for item in report.get("inventory", [])
+        if item["candidate_state"] != "not-detected"
     ]
-    lines.append("-" * min(120, len(lines[0]) + 30))
+    inventory_status = report.get("inventory_status", {"state": "unknown"})
+    lines = [
+        f"Inventory status: {inventory_status['state']}",
+        "Detected/configured candidates (no binaries executed):",
+    ]
+    if detected:
+        lines.extend(
+            f"- {item['tool']}: {item['candidate_state']}" for item in detected
+        )
+    else:
+        lines.append("- none")
+    header = (
+        f"{'tool':<{widths['tool']}}  "
+        f"{'category':<{widths['category']}}  "
+        f"{'source state':<{widths['state']}}  "
+        f"{'effective':<{widths['effective_state']}}  source"
+    )
+    lines.extend(["", header, "-" * min(120, len(header) + 30)])
     for item in findings:
         source = item["source"]
         if item["note"]:
