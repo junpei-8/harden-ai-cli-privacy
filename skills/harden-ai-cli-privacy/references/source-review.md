@@ -35,6 +35,13 @@ Extract only:
 - selector and type;
 - disabled value;
 - config scope/path;
+- persistence class: native user config, tool-configured environment,
+  account/GUI setting, documented default off, invocation-only environment, or
+  persistent launch context;
+- whether an ordinary future launch is covered without editing a shell profile
+  or launcher;
+- whether automatic future coverage requires a separately approved shell,
+  wrapper, terminal/IDE, OS-service, CI, or other launch-context change;
 - precedence;
 - restart requirement;
 - source publisher, immutable revision when available, and retrieval date;

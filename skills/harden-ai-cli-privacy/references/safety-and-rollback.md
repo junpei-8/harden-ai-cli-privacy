@@ -5,6 +5,13 @@ Read this before changing any local configuration.
 ## Preflight
 
 - Resolve the exact user-scope target.
+- Classify the target before proposing a write: tool-owned config, account/GUI,
+  invocation-only environment, or persistent launch context.
+- Treat `.zshrc`, other shell startup files, aliases/functions, wrappers,
+  terminal/IDE launchers, OS services, CI settings, and managed environment
+  sources as a separate persistent launch-context scope. Never include one in a
+  tool-config bundle or edit it without the user's explicit choice of the exact
+  tool, source, file or setting, and variable.
 - Refuse symlinks, hard links, FIFOs, devices, sockets, files not owned by the
   current user, oversized files, extended ACLs, unsafe writable parent
   directories, malformed syntax, duplicate target keys, and paths containing

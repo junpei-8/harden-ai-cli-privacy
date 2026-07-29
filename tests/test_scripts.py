@@ -130,10 +130,9 @@ log_user_prompt = false
                 report = audit_module.audit(home)
 
             inventory = {
-                item["tool"]: item["candidate_state"]
-                for item in report["inventory"]
+                item["tool"]: item["candidate_state"] for item in report["inventory"]
             }
-            self.assertEqual(report["schema_version"], 3)
+            self.assertEqual(report["schema_version"], 4)
             self.assertEqual(
                 inventory["codex"],
                 "configured-and-path-candidate",
@@ -149,9 +148,7 @@ log_user_prompt = false
                 "unverified-path-candidate",
             )
             skills_entry = next(
-                item
-                for item in report["inventory"]
-                if item["tool"] == "skills-cli"
+                item for item in report["inventory"] if item["tool"] == "skills-cli"
             )
             self.assertEqual(skills_entry["kind"], "installer-helper")
             self.assertEqual(report["inventory_status"]["state"], "complete")
@@ -163,6 +160,12 @@ log_user_prompt = false
                 "- codex: configured-and-path-candidate",
                 rendered,
             )
+            self.assertIn("scope routes: no-shell=native-user-config", rendered)
+            self.assertIn(
+                "future=can-be-covered-by-native-user-config",
+                rendered,
+            )
+            self.assertIn("launch-context=not-required", rendered)
             self.assertNotIn("/private/candidate", rendered)
             self.assertNotIn(str(home), rendered)
 
@@ -180,6 +183,177 @@ log_user_prompt = false
         )
         self.assertEqual(parsed["url"], "https://example.com/a//b")
         self.assertIs(parsed["experimental"]["openTelemetry"], False)
+
+    def test_scope_guidance_is_complete_and_distinguishes_persistence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            with patch.dict(os.environ, {}, clear=True):
+                report = audit_module.audit(home)
+
+        guidance = report["scope_guidance"]
+        self.assertEqual(set(guidance), set(audit_module.SUPPORTED_TOOLS))
+        self.assertIn(
+            "Scope guidance describes available persistence routes, "
+            "not current or effective protection.",
+            report["limitations"],
+        )
+        self.assertEqual(
+            guidance["claude-code"]["no_shell_route"],
+            "tool-configured-environment",
+        )
+        self.assertEqual(
+            guidance["oh-my-openagent"],
+            {
+                "no_shell_route": "none",
+                "future_normal_launches": "not-covered-by-process-flags",
+                "persistent_launch_context": "required-for-main-and-codex-light",
+            },
+        )
+        self.assertEqual(
+            guidance["skills-cli"],
+            {
+                "no_shell_route": "none",
+                "future_normal_launches": "not-covered-by-one-shot",
+                "persistent_launch_context": "required",
+            },
+        )
+        for tool in audit_module.SUPPORTED_TOOLS:
+            self.assertEqual(
+                set(guidance[tool]),
+                {
+                    "no_shell_route",
+                    "future_normal_launches",
+                    "persistent_launch_context",
+                },
+            )
+
+    def test_omo_configs_are_presence_evidence_not_telemetry_selectors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            config_directory = home / ".config" / "opencode"
+            config_directory.mkdir(parents=True)
+            (config_directory / "oh-my-openagent.jsonc").write_text(
+                '{"telemetry": false}\n',
+                encoding="utf-8",
+            )
+            (home / ".omo").mkdir()
+            (home / ".omo" / "omo.jsonc").write_text(
+                '{"opencode": {"telemetry": false}}\n',
+                encoding="utf-8",
+            )
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(
+                    audit_module,
+                    "parse_jsonish",
+                    side_effect=AssertionError("OMO config must not be parsed"),
+                ),
+            ):
+                report = audit_module.audit(home)
+
+        omo_rows = [
+            item
+            for item in report["findings"]
+            if item["tool"] == "oh-my-openagent"
+            and item["category"] == "config presence"
+        ]
+        self.assertEqual(len(omo_rows), 1)
+        self.assertEqual(omo_rows[0]["state"], "manual")
+        self.assertIn(
+            "no stable native telemetry selector is asserted",
+            omo_rows[0]["note"],
+        )
+        self.assertNotIn(".omo", json.dumps(omo_rows))
+        self.assertFalse(
+            any(
+                item["tool"] == "oh-my-openagent"
+                and item["category"] == "PostHog analytics"
+                for item in report["findings"]
+            )
+        )
+
+    def test_omo_main_and_codex_light_process_flags_are_distinct(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            with patch.dict(
+                os.environ,
+                {
+                    "OMO_SEND_ANONYMOUS_TELEMETRY": "0",
+                    "OMO_DISABLE_POSTHOG": "1",
+                    "OMO_CODEX_SEND_ANONYMOUS_TELEMETRY": "0",
+                    "OMO_CODEX_DISABLE_POSTHOG": "1",
+                },
+                clear=True,
+            ):
+                report = audit_module.audit(home)
+
+        sources = {
+            item["source"]: item
+            for item in report["findings"]
+            if item["tool"] == "oh-my-openagent"
+        }
+        for variable in (
+            "OMO_SEND_ANONYMOUS_TELEMETRY",
+            "OMO_DISABLE_POSTHOG",
+            "OMO_CODEX_SEND_ANONYMOUS_TELEMETRY",
+            "OMO_CODEX_DISABLE_POSTHOG",
+        ):
+            finding = sources[f"process environment:{variable}"]
+            self.assertEqual(finding["state"], "disabled")
+            self.assertIn("invocation-only current process", finding["note"])
+
+    def test_persistence_reference_static_contract(self):
+        skill = (REPO_ROOT / "skills" / "harden-ai-cli-privacy" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        reference = (
+            REPO_ROOT
+            / "skills"
+            / "harden-ai-cli-privacy"
+            / "references"
+            / "persistence-and-shell-scope.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "[references/persistence-and-shell-scope.md]"
+            "(references/persistence-and-shell-scope.md)",
+            skill,
+        )
+        self.assertIn(
+            "Keep this first chooser compact; do not expand",
+            skill,
+        )
+        self.assertIn(
+            "Never preselect or merge a launch-context change",
+            skill,
+        )
+        for heading in (
+            "## Scope vocabulary",
+            "## Per-tool matrix",
+            "## Presentation and selection rules",
+        ):
+            self.assertIn(heading, reference)
+        self.assertIn(
+            "Select only eligible section 1 controls in the recommended bundle",
+            reference,
+        )
+        for tool_label in (
+            "Codex CLI",
+            "Claude Code",
+            "Gemini CLI",
+            "OpenCode",
+            "Oh My OpenCode / OpenAgent main plugin",
+            "Oh My OpenAgent Codex Light edition",
+            "GitHub Copilot CLI OTel",
+            "Grok Build",
+            "Cursor",
+            "GitHub CLI",
+            "`skills` installer",
+        ):
+            self.assertIn(tool_label, reference)
+        self.assertIn(
+            "A wrapper under a new command name does not protect the original command",
+            " ".join(reference.split()),
+        )
 
     def test_json_duplicate_keys_fail_closed(self):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
@@ -339,8 +513,7 @@ log_user_prompt = false
                 "unknown",
             )
             inventory = {
-                item["tool"]: item["candidate_state"]
-                for item in report["inventory"]
+                item["tool"]: item["candidate_state"] for item in report["inventory"]
             }
             self.assertEqual(inventory["copilot-cli"], "not-detected")
             self.assertEqual(inventory["oh-my-openagent"], "not-detected")
@@ -365,6 +538,45 @@ log_user_prompt = false
                 states[("skills-cli", "install telemetry")],
                 "unknown",
             )
+
+    def test_github_telemetry_environment_takes_precedence_over_do_not_track(self):
+        cases = (
+            (
+                {
+                    "GH_TELEMETRY": "true",
+                    "DO_NOT_TRACK": "true",
+                },
+                "enabled",
+            ),
+            (
+                {
+                    "GH_TELEMETRY": "false",
+                    "DO_NOT_TRACK": "false",
+                },
+                "disabled",
+            ),
+            (
+                {
+                    "GH_TELEMETRY": "invalid",
+                    "DO_NOT_TRACK": "true",
+                },
+                "unknown",
+            ),
+            ({"DO_NOT_TRACK": "true"}, "disabled"),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            for environment, expected in cases:
+                with self.subTest(environment=environment):
+                    with patch.dict(os.environ, environment, clear=True):
+                        report = audit_module.audit(home)
+                    finding = next(
+                        item
+                        for item in report["findings"]
+                        if item["tool"] == "github-cli"
+                        and item["category"] == "client telemetry"
+                    )
+                    self.assertEqual(finding["state"], expected)
 
     @unittest.skipIf(
         audit_module.toml_parser is None,
@@ -431,6 +643,11 @@ otel_logs_exporter = "none"
             linked_home.symlink_to(actual_home)
             with patch.dict(os.environ, {}, clear=True):
                 report = audit_module.audit(linked_home)
+            self.assertEqual(report["schema_version"], 4)
+            self.assertEqual(
+                set(report["scope_guidance"]),
+                set(audit_module.SUPPORTED_TOOLS),
+            )
             self.assertEqual(len(report["findings"]), 1)
             self.assertEqual(report["findings"][0]["state"], "unknown")
             self.assertIn("safely", report["findings"][0]["note"])
@@ -465,8 +682,7 @@ otel_logs_exporter = "none"
                 report["inventory_status"]["reason_codes"],
             )
             inventory = {
-                item["tool"]: item["candidate_state"]
-                for item in report["inventory"]
+                item["tool"]: item["candidate_state"] for item in report["inventory"]
             }
             self.assertEqual(inventory["codex"], "unknown")
             self.assertEqual(inventory["skills-cli"], "invocation-only")
@@ -504,9 +720,7 @@ otel_logs_exporter = "none"
                 report["inventory_status"]["reason_codes"],
             )
             codex_inventory = next(
-                item
-                for item in report["inventory"]
-                if item["tool"] == "codex"
+                item for item in report["inventory"] if item["tool"] == "codex"
             )
             self.assertEqual(codex_inventory["candidate_state"], "unknown")
 

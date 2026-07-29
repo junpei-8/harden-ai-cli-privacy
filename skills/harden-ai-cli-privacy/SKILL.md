@@ -1,6 +1,6 @@
 ---
 name: harden-ai-cli-privacy
-description: Inventory installed or configured AI coding CLIs, ask which detected tools and privacy controls the user wants to change, then audit and safely disable documented optional telemetry, analytics, crash reporting, and user-owned OpenTelemetry export. Use when a user asks to improve AI CLI privacy, disable tracking or telemetry, audit installed coding agents, configure a tool from an official documentation or source URL, or verify privacy settings for Codex, Claude Code, OpenCode, Oh My OpenCode/OpenAgent, Gemini CLI, GitHub Copilot CLI, Grok Build, Cursor, GitHub CLI, or skill installers.
+description: Inventory installed or configured AI coding CLIs, separate privacy controls by whether they persist without shell edits, work for one invocation, or require a separately approved launch-context change, then ask which detected tools and controls to change. Use when a user asks to improve AI CLI privacy, disable tracking or telemetry, audit installed coding agents, configure a tool from an official documentation or source URL, or verify privacy settings for Codex, Claude Code, OpenCode, Oh My OpenCode/OpenAgent, Gemini CLI, GitHub Copilot CLI, Grok Build, Cursor, GitHub CLI, or skill installers.
 ---
 
 # Harden AI CLI Privacy
@@ -29,6 +29,11 @@ result as version- and context-specific.
   `manual`.
 - Prefer native config keys. Do not add generic telemetry variables globally:
   names such as `DISABLE_TELEMETRY` and `OTEL_*` can affect unrelated programs.
+- Keep three scopes distinct: tool-owned configuration that protects ordinary
+  future launches, a prefix for one invocation, and a persistent launch-context
+  change. Never edit `.zshrc`, another shell profile, an alias/function,
+  wrapper, launcher, terminal/IDE setting, service, or CI environment as part
+  of the recommended flow.
 - Preserve unrelated settings and formatting. Refuse malformed, ambiguous,
   symlinked, hard-linked, non-user-owned, or concurrently changed targets.
 - Never claim “all telemetry is off” or “nothing leaves the machine.” Separate
@@ -119,11 +124,17 @@ Never call these states proof that a tool is installed. Do not infer installatio
 from generic environment variables alone. Do not display resolved executable or
 configuration paths.
 
+Use the top-level `scope_guidance` only to explain which persistence routes a
+tool supports. It is fixed capability guidance, not evidence that a privacy
+selector is currently disabled. Derive current and effective protection only
+from the corresponding findings and verified precedence.
+
 ### 3. Ask which detected tools to review
 
 For a bare, broad, or ambiguous request, show only detected/configured candidates
-and wait for the user's choice. Match the user's language and keep the prompt
-compact:
+and wait for the user's choice. Keep this first chooser compact; do not expand
+the three persistence sections until the user selects tools. Match the user's
+language:
 
 ```text
 I found these AI CLI candidates. Nothing has been changed:
@@ -156,7 +167,9 @@ ask mutation questions. Never snapshot or write during this initial interaction.
 ### 4. Verify current primary evidence
 
 Read [references/known-controls.md](references/known-controls.md) for the current
-baseline and category boundaries.
+baseline and category boundaries. Read
+[references/persistence-and-shell-scope.md](references/persistence-and-shell-scope.md)
+to classify every proposed control by scope.
 
 For every proposed selector:
 
@@ -198,29 +211,53 @@ For every selected tool, show a compact row or list containing:
 - higher-precedence project, environment, managed, or CLI layers;
 - whether the setting disables a default-on channel or only prevents accidental
   opt-in;
+- its scope: **future launches without shell changes**, **this invocation only**,
+  or **separately approved persistent launch-context change**;
 - restart requirement, functional tradeoff, and verification limit.
+
+Group that tool's controls under these three headings, even when a section is
+empty:
+
+1. **No shell-profile change**: a native tool config, tool-configured
+   environment, account/GUI setting, or verified default-off state that covers
+   ordinary future launches without editing `.zshrc` or another launch source.
+2. **This invocation only**: a process-environment prefix that must be repeated
+   for the next plain command.
+3. **Persistent launch-context change**: a shell profile, alias/function,
+   wrapper, launcher, terminal/IDE, OS service, CI, or managed environment
+   change needed to inject a value into future launches.
 
 Offer these choices:
 
 1. **Recommended telemetry hardening**: product analytics, crash/error reporting,
-   user-configured OTel, and prompt/content capture that are documented and safe
-   to change for this tool.
+   user-configured OTel, and prompt/content capture that are documented, safe to
+   change, and eligible under section 1 for this tool.
 2. **Customize**: choose individual eligible categories for each tool.
 3. **Skip**: leave this tool unchanged.
 
 Keep feedback/surveys, session or history sync, model-training consent, local
 history, broad “nonessential traffic” switches, and account privacy settings out
 of the recommended bundle. Offer them separately with their functional effects.
-Do not include `unknown` or `manual` controls in an apply-all choice. Treat
-already-disabled selectors as verified no-ops, not writes.
+Do not include section 2 or section 3, `unknown`, or `manual` controls in an
+apply-all choice. Never preselect or merge a launch-context change into the
+recommended bundle. Treat already-disabled selectors as verified no-ops, not
+writes.
 
 For the `skills-cli` installer helper, offer only the documented one-shot
 telemetry opt-out on future installer commands. Do not turn it into a persistent
 shell-profile edit, config mutation, or snapshot target.
 
+When a tool has only process-environment controls, show a copyable one-shot
+command separately. Say plainly that it must be repeated and that automatic
+protection for normal future launches needs a separately approved launch-context
+change. This includes stable Oh My OpenAgent/OpenCode and its Codex Light
+edition: do not invent a native telemetry JSON selector.
+
 Prefer one readable matrix and one consolidated confirmation over a long series
 of questions. If that would be ambiguous, ask once per tool and then show one
-final consolidated plan. End with an explicit choice such as:
+final consolidated plan. Group the plan into **No shell-profile changes** and
+**Persistent launch-context changes**; keep the second group empty unless the
+user already selected its exact targets. End with an explicit choice such as:
 
 ```text
 Apply exactly the changes shown above?
@@ -232,8 +269,11 @@ Apply exactly the changes shown above?
 Wait for the answer before creating snapshots or writing files. Do not interpret
 silence, a timeout, or the earlier inventory request as approval.
 
-Do not edit shell startup files, project configs, managed/system policy, or GUI
-account settings without explicit scope for that action.
+Do not edit shell startup files, aliases/functions, wrappers, launchers,
+terminal/IDE settings, CI, project configs, managed/system policy, or GUI account
+settings without explicit scope for that action. Before any persistent
+launch-context change, ask the user to choose the exact tool, launch context,
+target setting or file, and variable; then obtain a separate final confirmation.
 
 ### 6. Snapshot exact targets
 
@@ -303,6 +343,9 @@ Lead with the outcome, then list:
 - backup directory;
 - validation performed;
 - restart requirements;
+- whether each tool's next ordinary launch is protected, protected only while
+  no enabling override exists, covered only by a shown one-shot command, or
+  still awaiting a separately approved launch-context change;
 - unsupported/manual controls and remaining uncertainty;
 - functional traffic intentionally left enabled.
 
@@ -316,8 +359,9 @@ discovery and public anonymous source retrieval do not require mutation approval
 Require separate explicit confirmation before:
 
 - changing a selector derived only from newly supplied or conflicting evidence;
-- editing shell profiles, persistent environment, project settings, managed
-  policy, `/etc`, launchd/systemd, firewall, proxy, or hosts files;
+- editing shell profiles, aliases/functions, wrappers, launchers, terminal/IDE
+  settings, CI, persistent environment, project settings, managed policy,
+  `/etc`, launchd/systemd, firewall, proxy, or hosts files;
 - running vendor installers/config mutators, upgrading tools, restarting
   processes, executing discovered vendor binaries (including `--version`),
   changing account/GUI privacy settings, or authenticating to docs;
