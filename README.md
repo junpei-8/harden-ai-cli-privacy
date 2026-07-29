@@ -21,7 +21,7 @@ release tag, and leaves confirmation enabled:
 
 ```bash
 DISABLE_TELEMETRY=1 npx skills@1.5.20 add \
-  https://github.com/junpei-8/harden-ai-cli-privacy/tree/v0.1.0 \
+  https://github.com/junpei-8/harden-ai-cli-privacy/tree/v0.2.0 \
   --skill harden-ai-cli-privacy \
   --global
 ```
@@ -30,7 +30,7 @@ Install for selected hosts:
 
 ```bash
 DISABLE_TELEMETRY=1 npx skills@1.5.20 add \
-  https://github.com/junpei-8/harden-ai-cli-privacy/tree/v0.1.0 \
+  https://github.com/junpei-8/harden-ai-cli-privacy/tree/v0.2.0 \
   --skill harden-ai-cli-privacy \
   --global \
   --agent codex \
@@ -43,8 +43,8 @@ DISABLE_TELEMETRY=1 npx skills@1.5.20 add \
 ```
 
 Review the release before confirming installation. GitHub immutable-release
-protection locks `v0.1.0` to its commit; the reviewed skill core is
-`5667723de162fddcf1aef369fbed9b9982d52cad`. After installation, restart or
+protection locks `v0.2.0` to its commit; the reviewed skill core is
+`e9bcb76c2bffa2b2495834642033569d9826bd34`. After installation, restart or
 reload the agent so it discovers the skill.
 
 ## Use
